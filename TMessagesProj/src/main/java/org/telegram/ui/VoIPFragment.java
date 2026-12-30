@@ -107,6 +107,7 @@ import org.telegram.ui.Components.AvatarsDrawable;
 import org.telegram.ui.Components.BackgroundGradientDrawable;
 import org.telegram.ui.Components.BackupImageView;
 import org.telegram.ui.Components.CubicBezierInterpolator;
+import org.telegram.ui.Components.EditTextBoldCursor;
 import org.telegram.ui.Components.HideViewAfterAnimation;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.Premium.boosts.UserSelectorBottomSheet;
@@ -182,6 +183,8 @@ public class VoIPFragment implements
     private ImageView addIcon;
     private int speakerPhoneIconResId;
     private ImageView speakerPhoneIcon;
+    private ImageView recordIcon;
+    private AlertDialog recordingDialog;
     private int selectedRating;
     private UserSelectorBottomSheet addPeopleSheet;
 
@@ -511,6 +514,7 @@ public class VoIPFragment implements
         ((FrameLayout.LayoutParams) backIcon.getLayoutParams()).topMargin = lastInsets.getSystemWindowInsetTop();
         ((FrameLayout.LayoutParams) addIcon.getLayoutParams()).topMargin = lastInsets.getSystemWindowInsetTop();
         ((FrameLayout.LayoutParams) speakerPhoneIcon.getLayoutParams()).topMargin = dp(56) + lastInsets.getSystemWindowInsetTop();
+        ((FrameLayout.LayoutParams) recordIcon.getLayoutParams()).topMargin = dp(112) + lastInsets.getSystemWindowInsetTop();
         ((FrameLayout.LayoutParams) statusLayout.getLayoutParams()).topMargin = dp(135) + lastInsets.getSystemWindowInsetTop();
         ((FrameLayout.LayoutParams) emojiLayout.getLayoutParams()).topMargin = dp(17) + lastInsets.getSystemWindowInsetTop();
         ((FrameLayout.LayoutParams) callingUserPhotoViewMini.getLayoutParams()).topMargin = dp(93) + lastInsets.getSystemWindowInsetTop();
@@ -559,6 +563,7 @@ public class VoIPFragment implements
             addPeopleSheet.dismiss();
             addPeopleSheet = null;
         }
+        dismissRecordingDialog();
     }
 
     @Override
@@ -650,6 +655,78 @@ public class VoIPFragment implements
     @Override
     public void onScreenOnChange(boolean screenOn) {
 
+    }
+
+    @Override
+    public void onRemoteRecordingChanged() {
+        if (windowView != null) {
+            previousState = currentState;
+            updateViewState();
+        }
+    }
+
+    private void onRecordClick() {
+        final VoIPService service = VoIPService.getSharedInstance();
+        if (lockOnScreen || !uiVisible || service == null) {
+            return;
+        }
+        if (service.getRecordingController().isRecording()) {
+            service.getRecordingController().stop();
+        } else if (service.canRecordRemote() && !service.getRecordingController().isSendingNotice()) {
+            showRecordingDialog();
+        }
+    }
+
+    private void showRecordingDialog() {
+        dismissRecordingDialog();
+        final EditTextBoldCursor noteView = new EditTextBoldCursor(activity);
+        noteView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
+        noteView.setTextColor(Color.WHITE);
+        noteView.setHintTextColor(0x80FFFFFF);
+        noteView.setCursorColor(Color.WHITE);
+        noteView.setHint(LocaleController.getString(R.string.CallRecordingNoteHint));
+        noteView.setBackground(null);
+        noteView.setMaxLines(3);
+        final FrameLayout container = new FrameLayout(activity);
+        container.addView(noteView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP, 24, 0, 24, 8));
+        final String info = LocaleController.formatString(R.string.CallRecordingInfo, UserObject.getFirstName(callingUser), LocaleController.getString(R.string.CallRecordingNotice));
+        recordingDialog = new DarkAlertDialog.Builder(activity)
+            .setTitle(LocaleController.getString(R.string.CallRecordingStart))
+            .setMessage(AndroidUtilities.replaceTags(info))
+            .setView(container)
+            .setPositiveButton(LocaleController.getString(R.string.CallRecordingSendAndRecord), (dialog, which) -> {
+                final VoIPService service = VoIPService.getSharedInstance();
+                if (service != null) {
+                    service.getRecordingController().sendNoticeAndRecord(noteView.getText().toString());
+                }
+            })
+            .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
+            .show();
+    }
+
+    private void dismissRecordingDialog() {
+        if (recordingDialog != null) {
+            recordingDialog.dismiss();
+            recordingDialog = null;
+        }
+    }
+
+    private void updateRecording(VoIPService service, boolean animated) {
+        final boolean recording = service.getRecordingController().isRecording();
+        final boolean sendingNotice = service.getRecordingController().isSendingNotice();
+        recordIcon.setVisibility(service.canRecordRemote() ? View.VISIBLE : View.GONE);
+        recordIcon.setColorFilter(recording ? 0xFFF01D2C : Color.WHITE);
+        recordIcon.setContentDescription(LocaleController.getString(recording ? R.string.CallRecordingStop : R.string.CallRecordingStart));
+        if (sendingNotice) {
+            notificationsLayout.addNotification(R.drawable.calls_record, LocaleController.getString(R.string.CallRecordingSendingNotice), "recording-notice", animated);
+        } else {
+            notificationsLayout.removeNotification("recording-notice");
+        }
+        if (recording) {
+            notificationsLayout.addNotification(R.drawable.calls_record, LocaleController.formatString(R.string.CallRecordingActive, notificationsLayout.ellipsize(UserObject.getFirstName(callingUser))), "recording", animated);
+        } else {
+            notificationsLayout.removeNotification("recording");
+        }
     }
 
     public View createView(Context context) {
@@ -1200,6 +1277,14 @@ public class VoIPFragment implements
             }
         });
 
+        recordIcon = new ImageView(context);
+        recordIcon.setImageResource(R.drawable.calls_record);
+        recordIcon.setBackground(Theme.createSelectorDrawable(ColorUtils.setAlphaComponent(Color.WHITE, (int) (255 * 0.3f))));
+        recordIcon.setPadding(dp(16), dp(16), dp(16), dp(16));
+        recordIcon.setVisibility(View.GONE);
+        recordIcon.setOnClickListener(view -> onRecordClick());
+        frameLayout.addView(recordIcon, LayoutHelper.createFrame(56, 56, Gravity.TOP | Gravity.RIGHT, 0, 112, 0, 0));
+
         backIcon.setOnClickListener(view -> {
             if (lockOnScreen) return;
             onBackPressed();
@@ -1472,6 +1557,7 @@ public class VoIPFragment implements
         }
 
         speakerPhoneIcon.animate().alpha(0).setDuration(150).setInterpolator(CubicBezierInterpolator.DEFAULT).start();
+        recordIcon.animate().alpha(0).setDuration(150).setInterpolator(CubicBezierInterpolator.DEFAULT).start();
         backIcon.animate().alpha(0).setDuration(150).setInterpolator(CubicBezierInterpolator.DEFAULT).start();
         addIcon.animate().alpha(0).setDuration(150).setInterpolator(CubicBezierInterpolator.DEFAULT).start();
         emojiLayout.animate().alpha(0).setDuration(150).setInterpolator(CubicBezierInterpolator.DEFAULT).start();
@@ -1536,6 +1622,7 @@ public class VoIPFragment implements
             bottomShadow.setAlpha(0f);
             topShadow.setAlpha(0f);
             speakerPhoneIcon.setAlpha(0f);
+            recordIcon.setAlpha(0f);
             notificationsLayout.setAlpha(0f);
 
             currentUserCameraFloatingLayout.switchingToPip = true;
@@ -1544,6 +1631,7 @@ public class VoIPFragment implements
                 VoIPPiPView.finish();
 
                 speakerPhoneIcon.animate().setDuration(150).setInterpolator(CubicBezierInterpolator.DEFAULT).start();
+                recordIcon.animate().alpha(1f).setDuration(150).setInterpolator(CubicBezierInterpolator.DEFAULT).start();
                 backIcon.animate().alpha(1f).setDuration(150).setInterpolator(CubicBezierInterpolator.DEFAULT).start();
                 addIcon.animate().alpha(1f).setDuration(150).setInterpolator(CubicBezierInterpolator.DEFAULT).start();
                 emojiLayout.animate().alpha(1f).setDuration(150).setInterpolator(CubicBezierInterpolator.DEFAULT).start();
@@ -2142,6 +2230,7 @@ public class VoIPFragment implements
             } else {
                 notificationsLayout.removeNotification("self-muted");
             }
+            updateRecording(service, animated);
             if ((currentUserIsVideo || callingUserIsVideo) && (currentState == VoIPService.STATE_ESTABLISHED || currentState == VoIPService.STATE_RECONNECTING) && service.getCallDuration() > 500) {
                 if (service.getRemoteAudioState() == Instance.AUDIO_STATE_MUTED) {
                     notificationsLayout.addNotification(R.drawable.calls_mute_mini, LocaleController.formatString("VoipUserMicrophoneIsOff", R.string.VoipUserMicrophoneIsOff, notificationsLayout.ellipsize(UserObject.getFirstName(callingUser))), "muted", animated);
@@ -2277,6 +2366,7 @@ public class VoIPFragment implements
         if (!show && uiVisible) {
             notificationsLayoutStartDelay = 150;
             speakerPhoneIcon.animate().alpha(0).translationY(-AndroidUtilities.dp(10)).setDuration(150).setInterpolator(CubicBezierInterpolator.DEFAULT).start();
+            recordIcon.animate().alpha(0).translationY(-AndroidUtilities.dp(10)).setDuration(150).setInterpolator(CubicBezierInterpolator.DEFAULT).start();
             backIcon.animate().alpha(0).translationY(-AndroidUtilities.dp(10)).setDuration(150).setInterpolator(CubicBezierInterpolator.DEFAULT).start();
             addIcon.animate().alpha(0).translationY(-AndroidUtilities.dp(10)).setDuration(150).setInterpolator(CubicBezierInterpolator.DEFAULT).start();
             emojiLayout.animate().alpha(0).translationY(-AndroidUtilities.dp(10)).setDuration(150).setInterpolator(CubicBezierInterpolator.DEFAULT).start();
@@ -2299,6 +2389,7 @@ public class VoIPFragment implements
             callingUserTitle.animate().alpha(1f).setDuration(150).translationY(0).setInterpolator(CubicBezierInterpolator.DEFAULT).start();
             statusTextView.animate().alpha(1f).setDuration(150).translationY(0).setInterpolator(CubicBezierInterpolator.DEFAULT).start();
             speakerPhoneIcon.animate().alpha(1f).translationY(0).setDuration(150).setInterpolator(CubicBezierInterpolator.DEFAULT).start();
+            recordIcon.animate().alpha(1f).translationY(0).setDuration(150).setInterpolator(CubicBezierInterpolator.DEFAULT).start();
             backIcon.animate().alpha(1f).translationY(0).setDuration(150).setInterpolator(CubicBezierInterpolator.DEFAULT).start();
             addIcon.animate().alpha(1f).translationY(0).setDuration(150).setInterpolator(CubicBezierInterpolator.DEFAULT).start();
             emojiLayout.animate().alpha(1f).translationY(0).setDuration(150).setInterpolator(CubicBezierInterpolator.DEFAULT).start();

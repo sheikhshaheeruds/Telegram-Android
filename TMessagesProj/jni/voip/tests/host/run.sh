@@ -18,3 +18,10 @@ FLAGS="-std=c++17 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno
     -o "$OUT/group_broadcast_coordinator_test"
 
 "$OUT/group_broadcast_coordinator_test"
+
+"$CXX" $FLAGS \
+    -I"$HERE/../common" -I"$VOIP" \
+    "$HERE/RemoteAudioTapTest.cpp" \
+    -o "$OUT/remote_audio_tap_test"
+
+"$OUT/remote_audio_tap_test"

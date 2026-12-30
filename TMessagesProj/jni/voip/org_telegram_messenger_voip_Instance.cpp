@@ -18,6 +18,7 @@
 #include "broadcast/AndroidBroadcastAudio.h"
 #include "broadcast/AndroidBroadcastVideo.h"
 #include "broadcast/BroadcastListenerAudio.h"
+#include "recording/RemoteAudioTap.h"
 
 #include <memory>
 #include <utility>
@@ -26,6 +27,7 @@
 #include <atomic>
 #include <algorithm>
 #include <cstring>
+#include <ctime>
 
 #include "pc/video_track.h"
 #include "sdk/android/native_api/jni/jvm.h"
@@ -307,6 +309,37 @@ void onIncomingAudioFrame(uint32_t ssrc, const AudioFrame &frame) {
         buffer.erase(buffer.begin(), buffer.begin() + (buffer.size() - kIncomingAudioMaxSamples));
     }
 }
+}
+
+namespace {
+call_recording::RemoteAudioTap remoteAudioTap;
+
+int64_t monotonicNanos() {
+    timespec now{};
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (int64_t) now.tv_sec * 1000000000LL + now.tv_nsec;
+}
+
+class RemoteAudioTapObserver : public webrtc::AudioDeviceDataObserver {
+public:
+    explicit RemoteAudioTapObserver(webrtc::scoped_refptr<webrtc::AudioDeviceModule> module) : _module(std::move(module)) {
+    }
+
+    void OnCaptureData(const void *, const size_t, const size_t, const size_t, const uint32_t) override {
+    }
+
+    void OnRenderData(const void *audio_samples, const size_t num_samples, const size_t bytes_per_sample, const size_t num_channels, const uint32_t samples_per_sec) override {
+        if (!remoteAudioTap.isActive() || bytes_per_sample != num_channels * sizeof(int16_t)) {
+            return;
+        }
+        uint16_t delayMs = 0;
+        _module->PlayoutDelay(&delayMs);
+        remoteAudioTap.onPlayback(static_cast<const int16_t *>(audio_samples), num_samples, num_channels, samples_per_sec, monotonicNanos() + delayMs * 1000000LL);
+    }
+
+private:
+    const webrtc::scoped_refptr<webrtc::AudioDeviceModule> _module;
+};
 }
 
 struct InstanceHolder {
@@ -1091,7 +1124,13 @@ JNIEXPORT jlong JNICALL Java_org_telegram_messenger_voip_NativeInstance_makeNati
             },
     };
     descriptor.version = v;
-    descriptor.createAudioDeviceModule = tgvoip::CreateCallAudioDeviceModuleFactory(audioDeviceMode);
+    descriptor.createAudioDeviceModule = [factory = tgvoip::CreateCallAudioDeviceModuleFactory(audioDeviceMode)](webrtc::TaskQueueFactory *taskQueueFactory) -> webrtc::scoped_refptr<webrtc::AudioDeviceModule> {
+        auto module = factory(taskQueueFactory);
+        if (!module) {
+            return module;
+        }
+        return webrtc::CreateAudioDeviceWithDataObserver(module, std::make_unique<RemoteAudioTapObserver>(module));
+    };
     // Opus DRED (InstanceV2ReferenceImpl only), unless the call's custom parameters say "audio_dred": false
     descriptor.opusDnnWeights = loadOpusDnnWeights(env, opusDnnWeightsPath);
 
@@ -1622,5 +1661,27 @@ JNIEXPORT jbyteArray JNICALL Java_org_telegram_messenger_voip_NativeInstance_rea
     }
     jbyteArray result = env->NewByteArray((jsize) packed.size());
     env->SetByteArrayRegion(result, 0, (jsize) packed.size(), (const jbyte *) packed.data());
+    return result;
+}
+
+extern "C"
+JNIEXPORT void JNICALL Java_org_telegram_messenger_voip_NativeInstance_setRemoteAudioTapEnabled(JNIEnv *env, jclass clazz, jboolean enabled) {
+    if (enabled) {
+        remoteAudioTap.start();
+    } else {
+        remoteAudioTap.stop();
+    }
+}
+
+extern "C"
+JNIEXPORT jbyteArray JNICALL Java_org_telegram_messenger_voip_NativeInstance_readRemoteAudioTap(JNIEnv *env, jclass clazz) {
+    const std::vector<uint8_t> packed = remoteAudioTap.drain();
+    if (packed.empty()) {
+        return nullptr;
+    }
+    jbyteArray result = env->NewByteArray((jsize) packed.size());
+    if (result != nullptr) {
+        env->SetByteArrayRegion(result, 0, (jsize) packed.size(), (const jbyte *) packed.data());
+    }
     return result;
 }

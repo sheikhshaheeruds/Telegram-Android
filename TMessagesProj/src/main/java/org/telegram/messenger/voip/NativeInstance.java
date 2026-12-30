@@ -276,6 +276,8 @@ public class NativeInstance {
     private static native void pushOwnAudio(byte[] data, int sampleRate, int channels);
     /** The incoming audio since the last call: [ssrc int32, samples int32, PCM16 × samples] per participant, little-endian; null if none. */
     public static native byte[] readIncomingAudio();
+    public static native void setRemoteAudioTapEnabled(boolean enabled);
+    public static native byte[] readRemoteAudioTap();
     public native void activateVideoCapturer(long videoCapturer);
     public native void clearVideoCapturer();
     private native long addIncomingVideoOutputNative(int quality, String endpointId, SsrcGroup[] ssrcGroups, VideoSink remoteSink, long userId);

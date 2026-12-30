@@ -145,6 +145,7 @@ import org.telegram.ui.VoIPFeedbackActivity;
 import org.telegram.ui.VoIPFragment;
 import org.telegram.ui.VoIPPermissionActivity;
 import org.telegram.messenger.voip.render.TextureViewRenderer;
+import org.telegram.messenger.voip.recording.CallRecordingController;
 import org.webrtc.VideoFrame;
 import org.webrtc.VideoSink;
 
@@ -798,6 +799,7 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 		}
 	}
 
+	private CallRecordingController recordingController;
 	private ProxyVideoSink[] localSink = new ProxyVideoSink[2];
 	private ProxyVideoSink[] remoteSink = new ProxyVideoSink[2];
 	private ProxyVideoSink[] currentBackgroundSink = new ProxyVideoSink[2];
@@ -1621,6 +1623,38 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 		}
 	}
 
+	public void addRemoteVideoSink(VideoSink sink) {
+		remoteSink[CAPTURE_DEVICE_CAMERA].addExtra(sink);
+	}
+
+	public void removeRemoteVideoSink(VideoSink sink) {
+		remoteSink[CAPTURE_DEVICE_CAMERA].removeExtra(sink);
+	}
+
+	public boolean canRecordRemote() {
+		return user != null && privateCall != null && groupCall == null && tgVoip[CAPTURE_DEVICE_CAMERA] != null && !tgVoip[CAPTURE_DEVICE_CAMERA].isGroup()
+			&& (currentState == STATE_ESTABLISHED || currentState == STATE_RECONNECTING);
+	}
+
+	public CallRecordingController getRecordingController() {
+		if (recordingController == null) {
+			recordingController = new CallRecordingController(this, currentAccount);
+		}
+		return recordingController;
+	}
+
+	public void notifyRemoteRecordingChanged() {
+		for (int a = 0; a < stateListeners.size(); a++) {
+			stateListeners.get(a).onRemoteRecordingChanged();
+		}
+	}
+
+	private void stopRecording() {
+		if (recordingController != null) {
+			recordingController.stop();
+		}
+	}
+
 	public void removeExtraRemoteSink(TLGen_GroupCallParticipant participant, boolean presentation, VideoSink sink) {
 		final String endpointId = presentation ? participant.presentationEndpoint : participant.videoEndpoint;
 		final ProxyVideoSink proxy = remoteSinks.get(endpointId);
@@ -2054,6 +2088,7 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 				joinConference.slug = reason.slug;
 
 				stopRinging();
+				stopRecording();
 				detachSignalingTarget();
 				if (tgVoip[CAPTURE_DEVICE_CAMERA] != null) {
 					prevTrafficStats = null;
@@ -2446,6 +2481,7 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 		inviteUsersToConferenceVideo = video;
 		inviteUsersToConference = inviteUserIds;
 		stopRinging();
+		stopRecording();
 		detachSignalingTarget();
 		if (tgVoip[CAPTURE_DEVICE_CAMERA] != null) {
 			prevTrafficStats = null;
@@ -3779,6 +3815,9 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 			tgVoip[CAPTURE_DEVICE_CAMERA].setOnRemoteMediaStateUpdatedListener((audioState, videoState) -> AndroidUtilities.runOnUIThread(() -> {
 				remoteAudioState = audioState;
 				remoteVideoState = videoState;
+				if (recordingController != null && videoState == Instance.VIDEO_STATE_INACTIVE) {
+					recordingController.onRemoteVideoStopped();
+				}
 				checkIsNear();
 
 				for (int a = 0; a < stateListeners.size(); a++) {
@@ -4462,6 +4501,7 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 		Arrays.fill(mySource, 0);
 		cancelGroupCheckShortPoll();
 		AndroidUtilities.runOnUIThread(() -> NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.didEndCall));
+		stopRecording();
 		detachSignalingTarget();
 		if (tgVoip[CAPTURE_DEVICE_CAMERA] != null) {
 			StatsController.getInstance(currentAccount).incrementTotalCallsTime(getStatsNetworkType(), (int) (getCallDuration() / 1000) % 5);
@@ -6050,6 +6090,10 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 		}
 
 		default void onScreenOnChange(boolean screenOn) {
+
+		}
+
+		default void onRemoteRecordingChanged() {
 
 		}
 	}
