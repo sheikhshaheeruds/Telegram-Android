@@ -20,12 +20,18 @@ import org.webrtc.CameraEnumerator;
 import org.webrtc.CameraVideoCapturer;
 import org.webrtc.CapturerObserver;
 import org.webrtc.EglBase;
+import org.webrtc.JavaI420Buffer;
 import org.webrtc.Logging;
 import org.webrtc.ScreenCapturerAndroid;
 import org.webrtc.SurfaceTextureHelper;
 import org.webrtc.VideoCapturer;
+import org.webrtc.VideoFrame;
+
+import java.nio.ByteBuffer;
 
 public class VideoCapturerDevice {
+
+    public static boolean SPIKE_INJECT_VIDEO = true;
 
     private static final int CAPTURE_WIDTH = 1280;
     private static final int CAPTURE_HEIGHT = 720;
@@ -172,6 +178,22 @@ public class VideoCapturerDevice {
                     });
                 }
             } else {
+                if (SPIKE_INJECT_VIDEO) {
+                    if (videoCapturer == null) {
+                        videoCapturer = new SpikeVideoCapturer();
+                        videoCapturerSurfaceTextureHelper = SurfaceTextureHelper.create("VideoCapturerThread", eglBase.getEglBaseContext());
+                        handler.post(() -> {
+                            if (videoCapturerSurfaceTextureHelper == null) {
+                                return;
+                            }
+                            nativeCapturerObserver = nativeGetJavaVideoCapturerObserver(nativePtr);
+                            videoCapturer.initialize(videoCapturerSurfaceTextureHelper, ApplicationLoader.applicationContext, nativeCapturerObserver);
+                            FileLog.d("VideoCapturerDevice init(" + ptr + "): SPIKE synthetic startCapture");
+                            videoCapturer.startCapture(CAPTURE_WIDTH, CAPTURE_HEIGHT, CAPTURE_FPS);
+                        });
+                    }
+                    return;
+                }
                 CameraEnumerator enumerator = Camera2Enumerator.isSupported(ApplicationLoader.applicationContext) ? new Camera2Enumerator(ApplicationLoader.applicationContext) : new Camera1Enumerator();
                 int index = -1;
                 String[] names = enumerator.getDeviceNames();
@@ -379,4 +401,134 @@ public class VideoCapturerDevice {
     }
 
     private static native CapturerObserver nativeGetJavaVideoCapturerObserver(long ptr);
+
+    private static final class SpikeVideoCapturer implements VideoCapturer {
+
+        private CapturerObserver observer;
+        private Thread worker;
+        private volatile boolean running;
+        private int width = CAPTURE_WIDTH;
+        private int height = CAPTURE_HEIGHT;
+        private int fps = CAPTURE_FPS;
+
+        @Override
+        public void initialize(SurfaceTextureHelper surfaceTextureHelper, Context context, CapturerObserver capturerObserver) {
+            observer = capturerObserver;
+        }
+
+        @Override
+        public void startCapture(int captureWidth, int captureHeight, int frameRate) {
+            if (running) {
+                return;
+            }
+            width = captureWidth > 0 ? captureWidth : CAPTURE_WIDTH;
+            height = captureHeight > 0 ? captureHeight : CAPTURE_HEIGHT;
+            fps = frameRate > 0 ? frameRate : CAPTURE_FPS;
+            running = true;
+            if (observer != null) {
+                observer.onCapturerStarted(true);
+            }
+            worker = new Thread(this::loop, "SpikeVideoCapturer");
+            worker.start();
+        }
+
+        private void loop() {
+            final long frameIntervalNs = 1_000_000_000L / fps;
+            int index = 0;
+            while (running) {
+                final long startNs = System.nanoTime();
+                final CapturerObserver sink = observer;
+                if (sink != null) {
+                    final VideoFrame frame = buildFrame(index);
+                    sink.onFrameCaptured(frame);
+                    frame.release();
+                }
+                index++;
+                final long elapsedNs = System.nanoTime() - startNs;
+                final long sleepMs = (frameIntervalNs - elapsedNs) / 1_000_000L;
+                if (sleepMs > 0) {
+                    try {
+                        Thread.sleep(sleepMs);
+                    } catch (InterruptedException e) {
+                        return;
+                    }
+                }
+            }
+        }
+
+        private VideoFrame buildFrame(int index) {
+            final JavaI420Buffer buffer = JavaI420Buffer.allocate(width, height);
+            final ByteBuffer dataY = buffer.getDataY();
+            final int strideY = buffer.getStrideY();
+            final byte background = (byte) 82;
+            final byte bar = (byte) 235;
+            final int barHeight = Math.max(1, height / 8);
+            final int barTop = (index * 6) % height;
+            final byte[] row = new byte[strideY];
+            for (int y = 0; y < height; y++) {
+                final boolean inBar = y >= barTop && y < barTop + barHeight;
+                final byte value = inBar ? bar : background;
+                for (int x = 0; x < width; x++) {
+                    row[x] = value;
+                }
+                dataY.position(y * strideY);
+                dataY.put(row, 0, strideY);
+            }
+            final int phase = (index / Math.max(1, fps)) % 3;
+            final byte chromaU;
+            final byte chromaV;
+            if (phase == 0) {
+                chromaU = (byte) 90;
+                chromaV = (byte) 240;
+            } else if (phase == 1) {
+                chromaU = (byte) 54;
+                chromaV = (byte) 34;
+            } else {
+                chromaU = (byte) 240;
+                chromaV = (byte) 110;
+            }
+            fillChroma(buffer.getDataU(), buffer.getStrideU(), chromaU);
+            fillChroma(buffer.getDataV(), buffer.getStrideV(), chromaV);
+            return new VideoFrame(buffer, 0, System.nanoTime());
+        }
+
+        private void fillChroma(ByteBuffer plane, int stride, byte value) {
+            final int chromaHeight = (height + 1) / 2;
+            final byte[] row = new byte[stride];
+            for (int i = 0; i < stride; i++) {
+                row[i] = value;
+            }
+            for (int y = 0; y < chromaHeight; y++) {
+                plane.position(y * stride);
+                plane.put(row, 0, stride);
+            }
+        }
+
+        @Override
+        public void stopCapture() throws InterruptedException {
+            running = false;
+            if (worker != null) {
+                worker.interrupt();
+                worker.join(500);
+                worker = null;
+            }
+            if (observer != null) {
+                observer.onCapturerStopped();
+            }
+        }
+
+        @Override
+        public void changeCaptureFormat(int captureWidth, int captureHeight, int frameRate) {
+        }
+
+        @Override
+        public void dispose() {
+            running = false;
+        }
+
+        @Override
+        public boolean isScreencast() {
+            return false;
+        }
+    }
 }
