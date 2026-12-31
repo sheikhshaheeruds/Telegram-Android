@@ -73,8 +73,8 @@ jobs:
           mkdir -p out/instanceA
           find TMessagesProj_App/build/outputs/apk -name '*.apk' -exec cp {} out/instanceA/ \;
 
-      - name: Build instance B (.relay)
-        run: ./gradlew --no-daemon --stacktrace :TMessagesProj_App:assembleAfatDebug -PrelayAppIdSuffix=.relay
+      - name: Build instance B (.web)
+        run: ./gradlew --no-daemon --stacktrace :TMessagesProj_App:assembleAfatDebug -PrelayAppIdSuffix=.web
 
       - name: Stage instance B APK
         run: |
