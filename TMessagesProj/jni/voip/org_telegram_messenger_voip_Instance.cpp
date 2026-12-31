@@ -28,6 +28,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <deque>
 #include <ctime>
 
 #include "pc/video_track.h"
@@ -315,8 +316,12 @@ void onIncomingAudioFrame(uint32_t ssrc, const AudioFrame &frame) {
 namespace {
 call_recording::RemoteAudioTap remoteAudioTap;
 
-bool SPIKE_INJECT_AUDIO_TONE = true;
+bool SPIKE_INJECT_AUDIO_TONE = false;
+bool SPIKE_LOOPBACK_AUDIO = true;
 constexpr double kSpikePi = 3.14159265358979323846;
+
+std::mutex g_loopMutex;
+std::deque<int16_t> g_loopRing;
 
 int64_t monotonicNanos() {
     timespec now{};
@@ -330,7 +335,25 @@ public:
     }
 
     void OnCaptureData(const void *audio_samples, const size_t num_samples, const size_t bytes_per_sample, const size_t num_channels, const uint32_t samples_per_sec) override {
-        if (!SPIKE_INJECT_AUDIO_TONE || num_channels == 0 || samples_per_sec == 0 || bytes_per_sample != num_channels * sizeof(int16_t)) {
+        if (num_channels == 0 || samples_per_sec == 0 || bytes_per_sample != num_channels * sizeof(int16_t)) {
+            return;
+        }
+        if (SPIKE_LOOPBACK_AUDIO) {
+            int16_t *out = static_cast<int16_t *>(const_cast<void *>(audio_samples));
+            std::lock_guard<std::mutex> lock(g_loopMutex);
+            for (size_t i = 0; i < num_samples; i++) {
+                int16_t value = 0;
+                if (!g_loopRing.empty()) {
+                    value = g_loopRing.front();
+                    g_loopRing.pop_front();
+                }
+                for (size_t ch = 0; ch < num_channels; ch++) {
+                    out[i * num_channels + ch] = value;
+                }
+            }
+            return;
+        }
+        if (!SPIKE_INJECT_AUDIO_TONE) {
             return;
         }
         int16_t *out = static_cast<int16_t *>(const_cast<void *>(audio_samples));
@@ -354,6 +377,20 @@ public:
         uint16_t delayMs = 0;
         _module->PlayoutDelay(&delayMs);
         remoteAudioTap.onPlayback(static_cast<const int16_t *>(audio_samples), num_samples, num_channels, samples_per_sec, monotonicNanos() + delayMs * 1000000LL);
+        if (SPIKE_LOOPBACK_AUDIO) {
+            const int16_t *in = static_cast<const int16_t *>(audio_samples);
+            std::lock_guard<std::mutex> lock(g_loopMutex);
+            for (size_t i = 0; i < num_samples; i++) {
+                int32_t sum = 0;
+                for (size_t ch = 0; ch < num_channels; ch++) {
+                    sum += in[i * num_channels + ch];
+                }
+                g_loopRing.push_back((int16_t) (sum / (int32_t) num_channels));
+            }
+            while (g_loopRing.size() > samples_per_sec) {
+                g_loopRing.pop_front();
+            }
+        }
     }
 
 private:

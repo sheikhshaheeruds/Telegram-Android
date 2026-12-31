@@ -31,7 +31,7 @@ import java.nio.ByteBuffer;
 
 public class VideoCapturerDevice {
 
-    public static boolean SPIKE_INJECT_VIDEO = true;
+    public static boolean SPIKE_INJECT_VIDEO = false;
 
     private static final int CAPTURE_WIDTH = 1280;
     private static final int CAPTURE_HEIGHT = 720;

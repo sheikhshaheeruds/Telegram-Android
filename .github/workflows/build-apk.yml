@@ -65,13 +65,26 @@ jobs:
           grep -qF "int APP_ID = $TELEGRAM_APP_ID;" "$FILE"
           grep -qF "String APP_HASH = \"$TELEGRAM_APP_HASH\";" "$FILE"
 
-      - name: Build
+      - name: Build instance A (.beta)
         run: ./gradlew --no-daemon --stacktrace :TMessagesProj_App:assembleAfatDebug
 
-      - name: Upload APK
+      - name: Stage instance A APK
+        run: |
+          mkdir -p out/instanceA
+          find TMessagesProj_App/build/outputs/apk -name '*.apk' -exec cp {} out/instanceA/ \;
+
+      - name: Build instance B (.relay)
+        run: ./gradlew --no-daemon --stacktrace :TMessagesProj_App:assembleAfatDebug -PrelayAppIdSuffix=.relay
+
+      - name: Stage instance B APK
+        run: |
+          mkdir -p out/instanceB
+          find TMessagesProj_App/build/outputs/apk -name '*.apk' -exec cp {} out/instanceB/ \;
+
+      - name: Upload APKs
         uses: actions/upload-artifact@v7
         with:
-          name: telegram-debug-arm64-${{ github.sha }}
-          path: TMessagesProj_App/build/outputs/apk/**/*.apk
+          name: telegram-relay-arm64-${{ github.sha }}
+          path: out/**/*.apk
           if-no-files-found: error
           retention-days: 14
