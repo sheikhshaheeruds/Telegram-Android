@@ -522,6 +522,11 @@ public class VideoCapturerDevice {
         }
 
         @Override
+        public boolean isCapturing() {
+            return running;
+        }
+
+        @Override
         public void dispose() {
             running = false;
         }
