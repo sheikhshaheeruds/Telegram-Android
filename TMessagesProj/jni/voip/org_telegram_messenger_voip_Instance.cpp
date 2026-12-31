@@ -26,6 +26,7 @@
 #include <mutex>
 #include <atomic>
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <ctime>
 
@@ -314,6 +315,9 @@ void onIncomingAudioFrame(uint32_t ssrc, const AudioFrame &frame) {
 namespace {
 call_recording::RemoteAudioTap remoteAudioTap;
 
+bool SPIKE_INJECT_AUDIO_TONE = true;
+constexpr double kSpikePi = 3.14159265358979323846;
+
 int64_t monotonicNanos() {
     timespec now{};
     clock_gettime(CLOCK_MONOTONIC, &now);
@@ -325,7 +329,22 @@ public:
     explicit RemoteAudioTapObserver(webrtc::scoped_refptr<webrtc::AudioDeviceModule> module) : _module(std::move(module)) {
     }
 
-    void OnCaptureData(const void *, const size_t, const size_t, const size_t, const uint32_t) override {
+    void OnCaptureData(const void *audio_samples, const size_t num_samples, const size_t bytes_per_sample, const size_t num_channels, const uint32_t samples_per_sec) override {
+        if (!SPIKE_INJECT_AUDIO_TONE || num_channels == 0 || samples_per_sec == 0 || bytes_per_sample != num_channels * sizeof(int16_t)) {
+            return;
+        }
+        int16_t *out = static_cast<int16_t *>(const_cast<void *>(audio_samples));
+        const double step = 2.0 * kSpikePi * 440.0 / (double) samples_per_sec;
+        for (size_t i = 0; i < num_samples; i++) {
+            const int16_t value = (int16_t) (8000.0 * sin(_tonePhase));
+            _tonePhase += step;
+            if (_tonePhase > 2.0 * kSpikePi) {
+                _tonePhase -= 2.0 * kSpikePi;
+            }
+            for (size_t ch = 0; ch < num_channels; ch++) {
+                out[i * num_channels + ch] = value;
+            }
+        }
     }
 
     void OnRenderData(const void *audio_samples, const size_t num_samples, const size_t bytes_per_sample, const size_t num_channels, const uint32_t samples_per_sec) override {
@@ -339,6 +358,7 @@ public:
 
 private:
     const webrtc::scoped_refptr<webrtc::AudioDeviceModule> _module;
+    double _tonePhase = 0.0;
 };
 }
 
