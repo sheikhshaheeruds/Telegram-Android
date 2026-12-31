@@ -317,7 +317,8 @@ namespace {
 call_recording::RemoteAudioTap remoteAudioTap;
 
 bool SPIKE_INJECT_AUDIO_TONE = false;
-bool SPIKE_LOOPBACK_AUDIO = true;
+bool SPIKE_LOOPBACK_AUDIO = false;
+bool INJECT_FROM_RING = true;
 constexpr double kSpikePi = 3.14159265358979323846;
 
 std::mutex g_loopMutex;
@@ -338,7 +339,7 @@ public:
         if (num_channels == 0 || samples_per_sec == 0 || bytes_per_sample != num_channels * sizeof(int16_t)) {
             return;
         }
-        if (SPIKE_LOOPBACK_AUDIO) {
+        if (INJECT_FROM_RING) {
             int16_t *out = static_cast<int16_t *>(const_cast<void *>(audio_samples));
             std::lock_guard<std::mutex> lock(g_loopMutex);
             for (size_t i = 0; i < num_samples; i++) {
@@ -1741,4 +1742,39 @@ JNIEXPORT jbyteArray JNICALL Java_org_telegram_messenger_voip_NativeInstance_rea
         env->SetByteArrayRegion(result, 0, (jsize) packed.size(), (const jbyte *) packed.data());
     }
     return result;
+}
+
+extern "C"
+JNIEXPORT void JNICALL Java_org_telegram_messenger_voip_NativeInstance_pushRelayAudio(JNIEnv *env, jclass clazz, jbyteArray packed) {
+    if (packed == nullptr) {
+        return;
+    }
+    const jsize len = env->GetArrayLength(packed);
+    if (len <= 0) {
+        return;
+    }
+    std::vector<uint8_t> buf((size_t) len);
+    env->GetByteArrayRegion(packed, 0, len, reinterpret_cast<jbyte *>(buf.data()));
+    size_t at = 0;
+    std::lock_guard<std::mutex> lock(g_loopMutex);
+    while (at + 16 <= buf.size()) {
+        int32_t count;
+        std::memcpy(&count, buf.data() + at + 12, sizeof(count));
+        at += 16;
+        if (count < 0) {
+            break;
+        }
+        const size_t bytes = (size_t) count * sizeof(int16_t);
+        if (at + bytes > buf.size()) {
+            break;
+        }
+        const int16_t *pcm = reinterpret_cast<const int16_t *>(buf.data() + at);
+        for (int32_t i = 0; i < count; i++) {
+            g_loopRing.push_back(pcm[i]);
+        }
+        at += bytes;
+    }
+    while (g_loopRing.size() > 96000) {
+        g_loopRing.pop_front();
+    }
 }

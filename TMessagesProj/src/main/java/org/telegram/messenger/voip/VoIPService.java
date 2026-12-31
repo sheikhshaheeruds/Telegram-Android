@@ -146,6 +146,7 @@ import org.telegram.ui.VoIPFragment;
 import org.telegram.ui.VoIPPermissionActivity;
 import org.telegram.messenger.voip.render.TextureViewRenderer;
 import org.telegram.messenger.voip.recording.CallRecordingController;
+import org.telegram.messenger.voip.relay.RelayController;
 import org.webrtc.VideoFrame;
 import org.webrtc.VideoSink;
 
@@ -4502,6 +4503,9 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 		cancelGroupCheckShortPoll();
 		AndroidUtilities.runOnUIThread(() -> NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.didEndCall));
 		stopRecording();
+		if (RelayController.RELAY_MODE) {
+			RelayController.getInstance().stop();
+		}
 		detachSignalingTarget();
 		if (tgVoip[CAPTURE_DEVICE_CAMERA] != null) {
 			StatsController.getInstance(currentAccount).incrementTotalCallsTime(getStatsNetworkType(), (int) (getCallDuration() / 1000) % 5);
@@ -5140,6 +5144,9 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 		currentState = state;
 		if (currentState == STATE_ESTABLISHED) {
 			destroyConverting();
+			if (RelayController.RELAY_MODE && privateCall != null && groupCall == null) {
+				RelayController.getInstance().start();
+			}
 		}
 		if (USE_CONNECTION_SERVICE && state == STATE_ESTABLISHED /*&& !wasEstablished*/ && systemCallConnection != null) {
 			systemCallConnection.setActive();

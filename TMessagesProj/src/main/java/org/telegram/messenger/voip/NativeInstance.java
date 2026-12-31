@@ -278,6 +278,7 @@ public class NativeInstance {
     public static native byte[] readIncomingAudio();
     public static native void setRemoteAudioTapEnabled(boolean enabled);
     public static native byte[] readRemoteAudioTap();
+    public static native void pushRelayAudio(byte[] packed);
     public native void activateVideoCapturer(long videoCapturer);
     public native void clearVideoCapturer();
     private native long addIncomingVideoOutputNative(int quality, String endpointId, SsrcGroup[] ssrcGroups, VideoSink remoteSink, long userId);
